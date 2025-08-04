@@ -1,12 +1,13 @@
-use core::arch::asm;
-
 use crate::arch_x86_64::{
     idt::register_handler,
     pic::{inb, outb},
 };
-use crate::drivers::vga::{backspace_on_vga, write_byte, write_line, write_string, VGA_COLOR};
+use crate::drivers::graphics::GraphicsConsole;
+use core::{
+    arch::asm,
+    option::Option::{self, None, Some},
+};
 
-/// Mapa de scancodes -> ASCII (simplificado)
 static SCANCODE_MAP: [Option<u8>; 128] = {
     let mut map = [None; 128];
     // Letras
@@ -58,71 +59,63 @@ static SCANCODE_MAP: [Option<u8>; 128] = {
 static mut INPUT_BUFFER: [u8; 128] = [0; 128];
 static mut INPUT_LEN: usize = 0;
 
+// Compartimos la misma instancia de consola (global mutable)
+static mut CONSOLE: *mut GraphicsConsole = core::ptr::null_mut();
+
 #[no_mangle]
 extern "C" fn keyboard_interrupt_handler() {
     unsafe {
-        let scancode = inb(0x60);
-
-        // Si el bit más alto está en 1, es "key release"
-        if scancode & 0x80 != 0 {
-            // Ignoramos liberaciones en este ejemplo
-            outb(0x20, 0x20); // EOI
+        let sc = inb(0x60);
+        if sc & 0x80 != 0 {
+            outb(0x20, 0x20);
             asm!("sti");
             return;
         }
-
-        // Enter (scancode 0x1C)
-        if scancode == 0x1C {
-            write_byte(b'\n', VGA_COLOR);
-            process_input();
-            INPUT_LEN = 0;
-        }
-        // Backspace (scancode 0x0E)
-        else if scancode == 0x0E {
-            if INPUT_LEN > 0 {
-                INPUT_LEN -= 1;
-                backspace_on_vga();
-            }
-        }
-        // Tecla normal
-        else {
-            if let Some(ch) = SCANCODE_MAP[scancode as usize] {
-                if INPUT_LEN < INPUT_BUFFER.len() {
-                    INPUT_BUFFER[INPUT_LEN] = ch;
-                    INPUT_LEN += 1;
-                    write_byte(ch, VGA_COLOR);
+        if !CONSOLE.is_null() {
+            let console = &mut *CONSOLE;
+            match sc {
+                0x1C => {
+                    console.write_char('\n');
+                    process_input(console);
+                    INPUT_LEN = 0;
+                }
+                0x0E => {
+                    if INPUT_LEN > 0 {
+                        INPUT_LEN -= 1;
+                        console.backspace();
+                    }
+                }
+                _ => {
+                    if let Some(ch) = SCANCODE_MAP[sc as usize] {
+                        if INPUT_LEN < INPUT_BUFFER.len() {
+                            INPUT_BUFFER[INPUT_LEN] = ch;
+                            INPUT_LEN += 1;
+                            console.write_char(ch as char);
+                        }
+                    }
                 }
             }
         }
-
-        // EOI
         outb(0x20, 0x20);
-        core::arch::asm!("sti");
+        asm!("sti");
     }
 }
 
-/// Procesa el contenido de INPUT_BUFFER cuando presionamos Enter
-unsafe fn process_input() {
-    // Convirtiendo a &str (asumiendo ASCII simple)
-    let input_str = core::str::from_utf8_unchecked(&INPUT_BUFFER[..INPUT_LEN]);
-
-    if input_str == "hola" {
-        write_line("> Hola dev!", VGA_COLOR);
-    } else if input_str == "clear" {
-        crate::drivers::vga::clear_screen();
-    } else if input_str.starts_with("echo") {
-        let echo_str = &input_str[5..];
-        write_line(echo_str, VGA_COLOR);
+unsafe fn process_input(console: &mut GraphicsConsole) {
+    let s = core::str::from_utf8_unchecked(&INPUT_BUFFER[..INPUT_LEN]);
+    if s == "hola" {
+        console.write_line("< Hola dev!");
+    } else if s == "clear" { /* opcional: redibujar ventana */
+    } else if s.starts_with("echo") {
+        console.write_line(&s[5..]);
     } else {
-        write_line("> Comando no reconocido", VGA_COLOR);
+        console.write_line("> Comando no reconocido");
     }
-
-    write_string("> ", VGA_COLOR);
+    console.write_string("> ");
 }
 
-/// Inicializa el teclado: registra el handler en la IDT
-pub unsafe fn init_keyboard() {
-    let handler_fn = keyboard_interrupt_handler as u64;
-    // Vector 0x21 (33 decimal) es IRQ1 del teclado.
-    register_handler(0x21, handler_fn as u64, 0x08, 0x8E00);
+pub unsafe fn init_keyboard(console: &mut GraphicsConsole) {
+    CONSOLE = console as *mut _;
+    let handler_addr = keyboard_interrupt_handler as u64;
+    register_handler(0x21, handler_addr, 0x08, 0x8E00);
 }

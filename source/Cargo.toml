@@ -5,6 +5,7 @@ edition = "2018"
 
 [dependencies]
 bootloader = "0.9"
+vga = "0.2.9"  # <-- Añadimos el crate vga
 
 [profile.dev]
 panic = "abort" # disable stack unwinding on panic

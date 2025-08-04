@@ -1,9 +1,7 @@
 #![no_std]
 #![no_main]
 
-mod arch_x86_64;
-mod drivers;
-
+#[warn(unused_imports)]
 use core::panic::PanicInfo;
 
 #[cfg(not(test))]
@@ -12,49 +10,37 @@ fn panic(_info: &PanicInfo) -> ! {
     loop {}
 }
 
-// Importamos desde nuestros módulos
+mod arch_x86_64;
+mod drivers;
+
 use arch_x86_64::{
     idt::init_idt,
-    pic::{enable_irq, enable_keyboard_irq, remap_pic},
-    pic::{inb, outb},
+    pic::{enable_keyboard_irq, remap_pic},
 };
-use drivers::{
-    keyboard::init_keyboard,
-    vga::{clear_screen, write_line, write_string},
-};
+use drivers::graphics::GraphicsConsole;
+use drivers::keyboard::init_keyboard;
 
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
     unsafe {
-        // 1) Remapeamos el PIC
+        // 1) Inicializamos consola en ventana: x=50,y=50,w=540,h=380, título
+        let mut console = GraphicsConsole::new_window(50, 50, 540, 380, "Mini Rust OS");
+
+        // 2) Setup de interrupciones y teclado
         remap_pic();
-
-        // 2) Inicializamos la IDT
         init_idt();
+        init_keyboard(&mut console);
 
-        // 3) Inicializamos el teclado (registra su ISR)
-        init_keyboard();
-
-        // 4) Habilitamos IRQ1 (teclado)
         enable_keyboard_irq();
-
-        // 5) Activamos interrupciones
         core::arch::asm!("sti");
-    }
 
-    // 6) Probamos la salida por VGA
-    unsafe {
-        // clear_screen();
+        // 3) Mensajes iniciales dentro de la ventana
+        console.write_line("Sistema minimal Rust OS");
+        console.write_line("Escribe algo y presiona Enter...");
+        console.write_string("> ");
 
-        const VGA_COLOR: u8 = 0x0F; // Color blanco
-        write_line("Sistema minimal Rust OS", VGA_COLOR);
-        write_line("Escribe algo y presiona Enter...", VGA_COLOR);
-        write_string("> ", VGA_COLOR);
-    }
-
-    // Bucle infinito
-    loop {
-        unsafe {
+        // 4) Bucle principal
+        loop {
             core::arch::asm!("hlt");
         }
     }

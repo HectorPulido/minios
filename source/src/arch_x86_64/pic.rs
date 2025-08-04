@@ -1,26 +1,18 @@
 use core::arch::asm;
 
-/// Escribe un byte (val) en un puerto (port)
+/// Escribe un byte en un puerto
 pub unsafe fn outb(port: u16, val: u8) {
-    asm!(
-        "out dx, al",
-        in("dx") port,
-        in("al") val,
-    );
+    asm!("out dx, al", in("dx") port, in("al") val);
 }
 
-/// Lee un byte desde un puerto (port)
+/// Lee un byte de un puerto
 pub unsafe fn inb(port: u16) -> u8 {
     let val: u8;
-    asm!(
-        "in al, dx",
-        in("dx") port,
-        out("al") val,
-    );
+    asm!("in al, dx", in("dx") port, out("al") val);
     val
 }
 
-/// Remapea el PIC maestro/esclavo para que las IRQ no colisionen con excepciones de la CPU.
+/// Remapea el PIC maestro/esclavo
 pub unsafe fn remap_pic() {
     // ICW1
     outb(0x20, 0x11);
@@ -35,28 +27,32 @@ pub unsafe fn remap_pic() {
     outb(0x21, 0x01);
     outb(0xA1, 0x01);
 
-    // Máscaras: 0 => habilitado
+    // Desmascarar todo por defecto
     outb(0x21, 0x00);
     outb(0xA1, 0x00);
 }
 
-/// Habilita la IRQ dada (por ejemplo, enable_irq(1) para teclado).
-/// Si IRQ=1 => deshabilita el bit 1 (poniéndolo en 0) en la máscara del PIC maestro.
-pub unsafe fn enable_irq(irq: u8) {
-    // Leemos la máscara actual del PIC maestro
-    let mut mask = inb(0x21);
-    // Ponemos en 0 el bit correspondiente a la IRQ
-    mask &= !(1 << irq);
-    outb(0x21, mask);
-}
-
+/// Sólo teclado (IRQ1) → desmascara bit 1
 pub unsafe fn enable_keyboard_irq() {
-    outb(0x21, 0xFD);
+    outb(0x21, 0xFD); // 1111_1101
 }
 
-/// Envía EOI al PIC (para indicar fin de la interrupción).
-/// Útil si en algún momento lo quieres invocar manualmente.
+/// Teclado + ratón  
+///  - IRQ2 (cascada) en maestro  
+///  - IRQ12 en esclavo
+pub unsafe fn enable_mouse_irq() {
+    // Maestro: desmascarar IRQ2
+    let mut master = inb(0x21);
+    master &= !(1 << 2);
+    outb(0x21, master);
+
+    // Esclavo: desmascarar IRQ12 (12‑8 = bit 4)
+    let mut slave = inb(0xA1);
+    slave &= !(1 << 4);
+    outb(0xA1, slave);
+}
+
+/// Envía EOI manualmente (si alguna vez lo necesitas)
 pub unsafe fn send_eoi() {
-    outb(0x20, 0x20); // EOI al maestro
-                      // Si fuera necesario para IRQ>7, enviar EOI también al esclavo (0xA0)
+    outb(0x20, 0x20);
 }
